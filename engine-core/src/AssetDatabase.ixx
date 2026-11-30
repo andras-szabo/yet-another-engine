@@ -88,14 +88,22 @@ namespace Engine
 
 		bool IsAssetLoaded(const Engine::GUID guid) const;
 
+		// TODO - should we even allow this? Maybe not; and we should just always use AssetRefs.
 		template <typename T>
 		Engine::Expected<T*> LoadAsset(AssetRef<T>& assetRef);
 
+		// TODO - should we even allow this? Maybe not; and we should just always use AssetRefs.
 		template <typename T>
 		std::future<Expected<std::shared_ptr<T>>> LoadAssetByPath(const std::filesystem::path& path);
 
+		// TODO: Instead of returning a future, we should return an AssetRef<T> that is in the
+		//		 appropriate loading state, and call back to it when it's done loading or
+		//		 failed or whatever.
 		template <typename T>
-		std::future<Expected<AssetRef<T>>> LoadAssetRefByPath(const std::filesystem::path& path);
+		std::future<Expected<AssetRef<T>>> LoadAssetRefByPathAsync(const std::filesystem::path& path);
+
+		template <typename T>
+		Engine::Expected<AssetRef<T>> LoadAssetRefByPath(const std::filesystem::path& path);
 
 		Engine::Expected<void> SaveAsset(const Engine::GUID guid);
 
@@ -122,6 +130,8 @@ namespace Engine
 
 		Expected<std::shared_ptr<void>> LoadAssetByGuid(const Engine::GUID guid);
 		Expected<std::shared_ptr<void>> LoadAssetByPath(const std::filesystem::path& path);
+
+		void RegisterAssetChangeCallback(IAssetRef& ref);
 
 		std::string AssetTypeToString(Engine::AssetType assetType) const;
 	};
@@ -174,8 +184,47 @@ namespace Engine
 			});
 	}
 
+	void AssetDatabase::RegisterAssetChangeCallback(IAssetRef& ref)
+	{
+		std::println("  Would register asset change callback now.");
+		const auto guid = ref.Guid();
+
+		// Add to a list of asset refs that are listening for changes to this asset.
+		// AssetRefsToNotifyOnChange.push_back(&ref); or something
+	}
+
+
 	template <typename T>
-	std::future<Expected<AssetRef<T>>> AssetDatabase::LoadAssetRefByPath(const std::filesystem::path& path)
+	Expected<AssetRef<T>> AssetDatabase::LoadAssetRefByPath(const std::filesystem::path& path)
+	{
+		// 1.) Check if we have a guid for this path. If not, return unexpected error.
+		// 2.) Check if we have the asset loaded. If so, return an AssetRef<T> with the guid and the
+		//	   loaded asset. The AssetRef<T> should be registered, in case the asset is modified on
+		//	   disk, so that the AssetRef<T> can be notified and updated.
+		// 3.) If the asset is not loaded, load the asset - for now, do it synchronously, but
+		//	   later we should do it asynchronously, and return an AssetRef<T> that is in the
+		//	   appropriate loading state, and call back to it when it's done loading or failed or whatever.
+
+		Expected<std::shared_ptr<void>> asset = LoadAssetByPath(path);
+
+		if (asset.has_value())
+		{
+			const auto guid = GetGuidByPath(path.string());
+			AssetRef<T> ref(guid, static_pointer_cast<T>(asset.value()));
+			AssetRefCallbackFn callback = [this](IAssetRef& ref)
+				{
+					RegisterAssetChangeCallback(ref);
+				};
+
+
+			return ref;
+		}
+
+		return Unexpected { asset.error() };
+	}
+
+	template <typename T>
+	std::future<Expected<AssetRef<T>>> AssetDatabase::LoadAssetRefByPathAsync(const std::filesystem::path& path)
 	{
 		return std::async(std::launch::async, [this, path]() -> Expected<AssetRef<T>>
 			{

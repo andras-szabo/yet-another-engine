@@ -193,6 +193,57 @@ namespace Engine
 
 			case Engine::FileChangeType::Modified:
 				LOG_INFO("File modified: {}", pathAsString);
+
+				// OK, so what should we do here?
+				// Use cases.
+				// 1.) An asset is not loaded -> we don't need to care; when it's loaded, it will be loaded
+				// from disk, so that will be the latest version, jolly good.
+				//
+				// 2.) An asset is loaded. This means that there are shared_ptrs pointing to its loaded form.
+				// If we reload it, those shared_ptrs will still point to the old version, which is not necessarily
+				// a bad thing, but probably also not what we want. So we should probably notify all those holding
+				// a shared_ptr to the asset that they should reload it. But at the moment, we don't have a reference
+				// to all the AssetRefs that are pointing to the asset; and there can also be shared_ptrs created
+				// independent of the AssetRef. So, what should we do?
+				//
+				//		We could keep track of all the AssetRefs that we create; and whenever they get copied,
+				//		their copy ctor could make sure that they will also be tracked. How exactly?
+				//		
+				//		It's a bit tricky, because I want AssetRefs to be freely copyable, a cheap wrapper around
+				//		a shared_ptr. One thing we could do is to have a static map of all AssetRefs; but that feels
+				//		heavy and not very good, and static which is always, yuck. What would be better is something
+				// 		like: when AssetDB creates an AssetRef, it gives it a pointer to the AssetDb. In the editor,
+				//		the AssetRef registers with the assetDB a callback that points to _it_, so that when the
+				//		asset is modified, the assetDB can call the callback, which should notify the assetRef to
+				//		reload. Maybe needs more thinking.
+				//
+				//		Hang on. So, the AssetRef is basically a wrapper around a shared_ptr. What if reloading the
+				//		asset were to overwrite the data the shared_ptr is pointing to? ... thinking. That could
+				//		invalidate anyone that's pointing to the asset in a non-owning way, though.
+				//
+				//		So something like:
+				//		- AssetRef ctor takes AssetDatabase&
+				//		- AssetRef registers with AssetDatabase that it is interested in asset X:
+				//				assetDb.RegisterAssetRefForAsset(guid, this);
+				//		- AssetDatabase keeps a map of guid -> list of AssetRefs that are interested in this asset
+				//		- AssetDatabase::Update() checks if the asset is loaded, and if so, calls a method on all the
+				//		  AssetRefs that are registered for this asset, telling them to reload the asset....?
+				//		- AssetRef reloads the asset, and updates its shared_ptr to point to the new asset data.
+				//			(first, assetRef can notify anyone interested in _it_, that it is about to reload, so they can
+				//			prepare for that, and then after reloading, notify them again that it has reloaded)
+				//		- AssetRef unregisters itself from the AssetDatabase when it is destroyed.
+				//		- AssetDatabase unregisters the AssetRef when it is destroyed, or when the asset is removed from the database.
+				//		- When an AssetRef is copied, the copy also registers with the AssetDB
+				//		- When an AssetRef is moved, the moved-from AssetRef unregisters from the AssetDB, and the moved-to AssetRef registers with the AssetDB.
+				//		- When an AssetRef is assigned to, the old AssetRef unregisters from the AssetDB, and the new AssetRef registers with the AssetDB.
+				//		- OK, let's do this, and test by modifying a scene file while the editor is running. Expected workflow:
+				//			- Open scene in editor
+				//			- Modify scene file in external editor
+				//			- Editor detects file change, and asks if it should reload the scene
+				//				- In order for this to happen, the new version of the asset must be loadable. So if the asset is broken
+				//				  and cannot be loaded, the editor should not ask to reload it, but instead show an error message, and
+				//				  existing assetRefs should still point to the old version of the asset.
+				//			- If yes, the scene is reloaded, and the editor updates its view of the scene.
 				break;
 
 			case Engine::FileChangeType::Removed:
@@ -780,6 +831,7 @@ namespace Engine
 		return loadedAssetPtr;
 	}
 
+	// TODO maybe better to use an fs::path& instead of a string view
 	Engine::Expected<std::shared_ptr<void>> AssetDatabase_Impl::LoadAsset(const std::string_view path)
 	{
 		// Find associated GUID

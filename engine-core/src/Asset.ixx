@@ -22,8 +22,16 @@ namespace Engine
 		StaticMesh = 3,
 	};
 
+	export class IAssetRef
+	{
+	public:
+		virtual GUID Guid() const = 0;
+	};
+
+	export using AssetRefCallbackFn = void(*)(IAssetRef&);
+
 	export template<typename T>
-	class AssetRef
+	class AssetRef : public IAssetRef
 	{
 	public:
 		AssetRef(GUID guid) : _guid(guid)
@@ -34,13 +42,24 @@ namespace Engine
 
 		AssetRef() = default;
 
+		AssetRef(const AssetRef& other):
+			_guid(other._guid),
+			_ptr(other._ptr),
+			_onAssetRefCopied(other._onAssetRefCopied)
+		{
+			if (_onAssetRefCopied != nullptr)
+			{
+				_onAssetRefCopied(*this);
+			}
+		}
+
 		AssetRef& operator=(std::shared_ptr<T> ptr) noexcept
 		{
 			Assign(ptr);
 			return *this;
 		}
 
-		GUID Guid() const;
+		virtual GUID Guid() const override;
 		T* Ptr();
 
 		void Assign(std::shared_ptr<T> ptr) noexcept 
@@ -49,9 +68,16 @@ namespace Engine
 			else { _ptr = ptr; }
 		}
 
+		void NotifyOnAssetChanged()
+		{
+			// Do something
+		}
+
 	private:
 		GUID _guid;
 		std::shared_ptr<T> _ptr { nullptr };
+
+		AssetRefCallbackFn _onAssetRefCopied { nullptr };
 	};
 
 	template <typename T>

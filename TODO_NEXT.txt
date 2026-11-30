@@ -1,8 +1,59 @@
 TODO next:
 
-- oho. then:
+- update engine-plan md
+- do all the TODOs and leftovers from previous phases, before jumping
+  on the renderer.
+
+  = AssetDb:
+  	- make sure AssetRefs are notified when an asset changes on disk.
+		= give AssetRef a callback to call when it's copied / moved.
+		= this should call back to the asset DB, to add the assetref
+		  to a list of refs to be notified when something changes,
+		  including: the asset gets loaded; the asset gets changed;
+		  or we'd like to force unload the asset
+		= actually implement this.
+
+	- move away from sync loading of assets:
+		= loading should return an AssetRef immediately
+		= under the hood, for now, let's just say "loadAsync", such that
+		  we can change the implementation later. What would that do?
+		  	(for now?)
+		  	= load the asset on a new thread, exactly how we shouldn't
+			  be doing it, as per job system
+			= when the thread finishes, it pings the asset db and says:
+			  yo, loading is now ready
+			= assetDB should notify all interested assetRefs that that
+			  just happened.
+
+======
+
+o then:
+	//component Set Field, cSF
+	cSF <nodeIndex> <typeName> <fieldName> <value>
+		= add command
+		= look for node
+		= getcomponent X
+		= ...and then?
+			Component->GetReflectedFields(): FieldSpan
+			FieldSpan:
+				FieldDescriptor const*, size_t
+					std::string_view name
+					FieldType type
+					std::size_t offset
+					GetDescriptorsFn getChildren
+
+		=> this is supplied by the
+			REFLECTED_FIELDS macro
+
+		=> OK, then, how to use this?
+			-> get the ptr: &Component + offset
+			-> static_cast to the appropriate type
+			-> set it
+
+
+o oho. then:
 	implement a method to add a component:
-	cAdd <guid> <typeName>
+	cAdd <nodeIndex> <typeName>
 
 	- upon opening the project, load DLL.
 		- upon closing a project, unload DLL.
@@ -19,12 +70,23 @@ TODO next:
 			   on the client code; I'd rather the engine takes care of
 			   that on its own somehow; and maybe offers a callback
 			   such as OnApplicationShutdown or something.
+
+			   => The thing is though, the engine doesn't know or care
+			   about the game DLL. I think it's the game DLL that will
+			   be responsible for creating / allocating resources;
+			   so it should also be responsible for cleanup.
+
+			   => So yeah, let's add this to the game dll
 	
-	- expose a method where the editor can list the components available,
+	o expose a method where the editor can list the components available,
 	  so we can actually do cAdd.
 
-- then:
-	cField <guid> <typeName> <fieldName> <value>
+	o try to invoke a method on the game dll to prepare for shutdown
+	o actually add said method to the game dll
+	o create command processor
+		cAdd <nodeIndex> <typeName>
+
+	o go <nodeIndex>: inspect GO
 
 Na ez lesz a nem mindegy.
 
@@ -36,6 +98,10 @@ o when saving the scene, save where it should actually belong
 o actually list the nodes as a hierarchy
 o implement a command to change the name of a gameObject
 	goName <nodeIndex> <name>
+
+o cRemove (remove component)
+o cAddComponent - make sure no double components added
+o goRemove (remove gameObject)
 
 --------------------------------------------------------------------------------------
 

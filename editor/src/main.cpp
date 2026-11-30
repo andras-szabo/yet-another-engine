@@ -1429,7 +1429,7 @@ Editor::CommandReturnType TryLoadScene(const std::vector<std::string>& commandAn
 	LOG_INFO("Loading scene from path: {}", scenePath.string());
 
 	auto sceneFuture = Engine::EngineInstance::GetAssetDatabase()
-		.LoadAssetRefByPath<Engine::Scene::Scene>(scenePath);
+		.LoadAssetRefByPathAsync<Engine::Scene::Scene>(scenePath);
 
 	// Technically, a future can still throw on get
 	try
