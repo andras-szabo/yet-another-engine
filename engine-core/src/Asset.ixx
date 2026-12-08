@@ -4,6 +4,7 @@ export module Asset;
 
 #if defined ( __INTELLISENSE__ )
 #include <memory>
+#include <mutex>
 
 #include "GUID.ixx"
 #else
@@ -28,7 +29,33 @@ namespace Engine
 		virtual GUID Guid() const = 0;
 	};
 
-	export using AssetRefCallbackFn = void(*)(IAssetRef&);
+	export enum class AssetLoadingState
+	{
+		None = 0,
+		Loading = 1,
+		Loaded = 2
+	};
+
+	export struct AssetState
+	{	
+		mutable std::mutex mutex;
+		AssetLoadingState state{ AssetLoadingState::None };
+		int latestRevision { 1 };
+
+		AssetState(AssetLoadingState state_) : state(state_) {}
+	};
+
+	export struct WeakAssetRecord
+	{
+		std::weak_ptr<void> assetPtr;
+		std::weak_ptr<AssetState> assetState;
+	};
+
+	export struct AssetRecord
+	{
+		std::shared_ptr<void> assetPtr;
+		std::shared_ptr<AssetState> assetState;
+	};
 
 	export template<typename T>
 	class AssetRef : public IAssetRef
@@ -37,7 +64,8 @@ namespace Engine
 		AssetRef(GUID guid) : _guid(guid)
 		{}
 
-		AssetRef(GUID guid, std::shared_ptr<T> ptr) : _guid(guid), _ptr(ptr)
+		AssetRef(GUID guid, std::shared_ptr<T> ptr, std::shared_ptr<AssetState> state) : 
+			_guid(guid), _ptr(ptr), _state{ state }
 		{}
 
 		AssetRef() = default;
@@ -45,12 +73,8 @@ namespace Engine
 		AssetRef(const AssetRef& other):
 			_guid(other._guid),
 			_ptr(other._ptr),
-			_onAssetRefCopied(other._onAssetRefCopied)
+			_state(other._state)
 		{
-			if (_onAssetRefCopied != nullptr)
-			{
-				_onAssetRefCopied(*this);
-			}
 		}
 
 		AssetRef& operator=(std::shared_ptr<T> ptr) noexcept
@@ -64,20 +88,27 @@ namespace Engine
 
 		void Assign(std::shared_ptr<T> ptr) noexcept 
 		{ 
-			if (!ptr) { _ptr.reset();}
-			else { _ptr = ptr; }
+			_state.reset();
+
+			if (!ptr) 
+			{ 
+				_ptr.reset();
+			}
+			else 
+			{ 
+				_ptr = ptr; 
+			}
 		}
 
-		void NotifyOnAssetChanged()
+		bool IsLoaded() const
 		{
-			// Do something
+			return _ptr != nullptr;
 		}
 
 	private:
 		GUID _guid;
 		std::shared_ptr<T> _ptr { nullptr };
-
-		AssetRefCallbackFn _onAssetRefCopied { nullptr };
+		std::shared_ptr<AssetState> _state{ nullptr };
 	};
 
 	template <typename T>

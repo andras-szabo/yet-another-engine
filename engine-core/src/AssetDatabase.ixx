@@ -89,18 +89,18 @@ namespace Engine
 		bool IsAssetLoaded(const Engine::GUID guid) const;
 
 		// TODO - should we even allow this? Maybe not; and we should just always use AssetRefs.
-		template <typename T>
-		Engine::Expected<T*> LoadAsset(AssetRef<T>& assetRef);
+		//template <typename T>
+		//Engine::Expected<T*> LoadAsset(AssetRef<T>& assetRef);
 
 		// TODO - should we even allow this? Maybe not; and we should just always use AssetRefs.
-		template <typename T>
-		std::future<Expected<std::shared_ptr<T>>> LoadAssetByPath(const std::filesystem::path& path);
+		//template <typename T>
+		//std::future<Expected<std::shared_ptr<T>>> LoadAssetByPath(const std::filesystem::path& path);
 
 		// TODO: Instead of returning a future, we should return an AssetRef<T> that is in the
 		//		 appropriate loading state, and call back to it when it's done loading or
 		//		 failed or whatever.
-		template <typename T>
-		std::future<Expected<AssetRef<T>>> LoadAssetRefByPathAsync(const std::filesystem::path& path);
+		//template <typename T>
+		//std::future<Expected<AssetRef<T>>> LoadAssetRefByPathAsync(const std::filesystem::path& path);
 
 		template <typename T>
 		Engine::Expected<AssetRef<T>> LoadAssetRefByPath(const std::filesystem::path& path);
@@ -128,10 +128,11 @@ namespace Engine
 			Engine::GUID& _guid, 
 			Engine::AssetType& type) const;
 
-		Expected<std::shared_ptr<void>> LoadAssetByGuid(const Engine::GUID guid);
-		Expected<std::shared_ptr<void>> LoadAssetByPath(const std::filesystem::path& path);
+		Expected<AssetRecord> LoadAssetByGuid(const Engine::GUID guid);
+		Expected<AssetRecord> LoadAssetByPath(const std::filesystem::path& path);
 
 		void RegisterAssetChangeCallback(IAssetRef& ref);
+		void UnregisterAssetChangeCallback(IAssetRef& ref);
 
 		std::string AssetTypeToString(Engine::AssetType assetType) const;
 	};
@@ -142,18 +143,18 @@ namespace Engine
 		return IsAssetLoaded(assetRef.Guid());
 	}
 
-	template <typename T>
-	Engine::Expected<T*> AssetDatabase::LoadAsset(AssetRef<T>& assetRef)
-	{
-		Expected<std::shared_ptr<void>> loadedAssetPtr = LoadAssetByGuid(assetRef.Guid());
-		if (loadedAssetPtr.has_value())
-		{
-			assetRef.Assign(std::static_pointer_cast<T>(loadedAssetPtr.value()));
-			return assetRef.Ptr();
-		}
+	//template <typename T>
+	//Engine::Expected<T*> AssetDatabase::LoadAsset(AssetRef<T>& assetRef)
+	//{
+	//	Expected<std::shared_ptr<void>> loadedAssetPtr = LoadAssetByGuid(assetRef.Guid());
+	//	if (loadedAssetPtr.has_value())
+	//	{
+	//		assetRef.Assign(std::static_pointer_cast<T>(loadedAssetPtr.value()));
+	//		return assetRef.Ptr();
+	//	}
 
-		return loadedAssetPtr.error();
-	}
+	//	return loadedAssetPtr.error();
+	//}
 
 	// TODO - a job system, and things to consider about std::future.
 	// - it can technically still throw.
@@ -169,30 +170,20 @@ namespace Engine
 	//		
 	//	But other nice things to get with a job system and a custom task:
 	//	- cancellation before starting, continuations, priorities, thread selection
-	template <typename T>
-	std::future<Expected<std::shared_ptr<T>>> AssetDatabase::LoadAssetByPath(const std::filesystem::path& path)
-	{
-		return std::async(std::launch::async, [this, path]() -> Expected<std::shared_ptr<T>>
-			{
-				Expected<std::shared_ptr<void>> loadedAssetPtr = LoadAssetByPath(path);
-				if (loadedAssetPtr.has_value())
-				{
-					return Expected<std::shared_ptr<T>>(std::static_pointer_cast<T>(loadedAssetPtr.value()));
-				}
-				
-				return Unexpected{ loadedAssetPtr.error() };
-			});
-	}
-
-	void AssetDatabase::RegisterAssetChangeCallback(IAssetRef& ref)
-	{
-		std::println("  Would register asset change callback now.");
-		const auto guid = ref.Guid();
-
-		// Add to a list of asset refs that are listening for changes to this asset.
-		// AssetRefsToNotifyOnChange.push_back(&ref); or something
-	}
-
+	//template <typename T>
+	//std::future<Expected<std::shared_ptr<T>>> AssetDatabase::LoadAssetByPath(const std::filesystem::path& path)
+	//{
+	//	return std::async(std::launch::async, [this, path]() -> Expected<std::shared_ptr<T>>
+	//		{
+	//			Expected<std::shared_ptr<void>> loadedAssetPtr = LoadAssetByPath(path);
+	//			if (loadedAssetPtr.has_value())
+	//			{
+	//				return Expected<std::shared_ptr<T>>(std::static_pointer_cast<T>(loadedAssetPtr.value()));
+	//			}
+	//			
+	//			return Unexpected{ loadedAssetPtr.error() };
+	//		});
+	//}
 
 	template <typename T>
 	Expected<AssetRef<T>> AssetDatabase::LoadAssetRefByPath(const std::filesystem::path& path)
@@ -205,44 +196,52 @@ namespace Engine
 		//	   later we should do it asynchronously, and return an AssetRef<T> that is in the
 		//	   appropriate loading state, and call back to it when it's done loading or failed or whatever.
 
-		Expected<std::shared_ptr<void>> asset = LoadAssetByPath(path);
+		Expected<AssetRecord> assetRecord = LoadAssetByPath(path);
 
-		if (asset.has_value())
+		if (assetRecord.has_value())
 		{
 			const auto guid = GetGuidByPath(path.string());
-			AssetRef<T> ref(guid, static_pointer_cast<T>(asset.value()));
-			AssetRefCallbackFn callback = [this](IAssetRef& ref)
-				{
-					RegisterAssetChangeCallback(ref);
-				};
 
+			if (!guid.has_value())
+			{
+				return Unexpected{ guid.error() };
+			}
+
+			const AssetRef<T> ref (guid.value(), 
+					static_pointer_cast<T>(assetRecord.value().assetPtr),
+					assetRecord.value().assetState);
 
 			return ref;
 		}
 
-		return Unexpected { asset.error() };
+		return Unexpected { assetRecord.error() };
 	}
 
-	template <typename T>
-	std::future<Expected<AssetRef<T>>> AssetDatabase::LoadAssetRefByPathAsync(const std::filesystem::path& path)
-	{
-		return std::async(std::launch::async, [this, path]() -> Expected<AssetRef<T>>
-			{
-				Expected<std::shared_ptr<void>> loadedAssetPtr = LoadAssetByPath(path);
-				if (loadedAssetPtr.has_value())
-				{
-					const auto guid = GetGuidByPath(path.string());
-					if (!guid.has_value())
-					{
-						return Unexpected{ guid.error() };
-					}
+	//template <typename T>
+	//std::future<Expected<AssetRef<T>>> AssetDatabase::LoadAssetRefByPathAsync(const std::filesystem::path& path)
+	//{
+	//	return std::async(std::launch::async, [this, path]() -> Expected<AssetRef<T>>
+	//		{
+	//			Expected<std::shared_ptr<void>> loadedAssetPtr = LoadAssetByPath(path);
+	//			if (loadedAssetPtr.has_value())
+	//			{
+	//				const auto guid = GetGuidByPath(path.string());
+	//				if (!guid.has_value())
+	//				{
+	//					return Unexpected{ guid.error() };
+	//				}
 
-					return Expected<AssetRef<T>>({ guid.value(), std::static_pointer_cast<T>(loadedAssetPtr.value()) });
-				}
+	//				AssetRef<T> ref(
+	//					guid.value(), 
+	//					std::static_pointer_cast<T>(loadedAssetPtr.value()), 
+	//					nullptr);
 
-				return Unexpected{ loadedAssetPtr.error() };
-			});
-	}
+	//				return Expected<AssetRef<T>>(std::move(ref));
+	//			}
+
+	//			return Unexpected{ loadedAssetPtr.error() };
+	//		});
+	//}
 
 	/// <summary>
 	/// Releases the asset held by the given AssetRef. This will decrement the ref count of the asset,

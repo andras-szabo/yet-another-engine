@@ -1428,21 +1428,28 @@ Editor::CommandReturnType TryLoadScene(const std::vector<std::string>& commandAn
 
 	LOG_INFO("Loading scene from path: {}", scenePath.string());
 
-	auto sceneFuture = Engine::EngineInstance::GetAssetDatabase()
-		.LoadAssetRefByPathAsync<Engine::Scene::Scene>(scenePath);
+	auto sceneRef = Engine::EngineInstance::GetAssetDatabase()
+		.LoadAssetRefByPath<Engine::Scene::Scene>(scenePath);
+		//.LoadAssetRefByPathAsync<Engine::Scene::Scene>(scenePath);
+
+	if (!sceneRef.has_value())
+	{
+		return std::unexpected{ std::format("Failed to load scene: {}", sceneRef.error().message) };
+	}
+
+	LOG_INFO("Waiting for scene to load ... {}", scenePath.string());
+
+	while (!sceneRef.value().IsLoaded())
+	{
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+
+	LOG_INFO("Scene loaded successfully: {}", scenePath.string());
 
 	// Technically, a future can still throw on get
 	try
 	{
-		auto scene = sceneFuture.get();
-		if (scene.has_value())
-		{
-			Engine::EngineInstance::SetActiveScene(scene.value());
-		}
-		else
-		{
-			return std::unexpected{ std::format("Failed to load scene: {}", scene.error().message) };
-		}
+		Engine::EngineInstance::SetActiveScene(sceneRef.value());
 	}
 	catch (const std::exception& e)
 	{

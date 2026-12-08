@@ -50,8 +50,8 @@ namespace Engine
 		Engine::Expected<void> RegisterAssetSaver(const std::string& extension, AssetSaverFn saverFn);
 		Engine::Expected<void> RegisterAssetCreator(const std::string& extension, AssetCreatorFn creatorFn);
 
-		Engine::Expected<std::shared_ptr<void>> LoadAsset(const Engine::GUID guid);
-		Engine::Expected<std::shared_ptr<void>> LoadAsset(const std::string_view path);
+		Engine::Expected<AssetRecord> LoadAsset(const Engine::GUID guid);
+		Engine::Expected<AssetRecord> LoadAsset(const std::string_view path);
 
 		Engine::Expected<void> SaveAsset(const Engine::GUID guid);
 
@@ -60,10 +60,12 @@ namespace Engine
 		bool IsAssetLoaded(const Engine::GUID guid) const;
 		bool ReleaseAsset(const Engine::GUID guid);
 
-		Engine::Expected<std::shared_ptr<void>> DoLoadAssetFromPath(const std::string_view path);
+		Engine::Expected<AssetRecord> DoLoadAssetFromPath(const std::string_view path);
 
 	private:
-		std::unordered_map<Engine::GUID, std::weak_ptr<void>> _loadedAssetsByGUID;
+		//std::unordered_map<Engine::GUID, std::weak_ptr<void>> _loadedAssetsByGUID;
+		std::unordered_map<Engine::GUID, WeakAssetRecord> _loadedAssetsByGUID;
+
 		std::unordered_map<std::string, AssetLoaderFn> _loaderFunctionsByExtension;
 		std::unordered_map<std::string, AssetSaverFn> _saverFunctionsByExtension;
 		std::unordered_map<std::string, AssetCreatorFn> _creatorFunctionsByExtension;
@@ -74,7 +76,7 @@ namespace Engine
 		return _impl->IsAssetLoaded(guid);
 	}
 
-	Expected<std::shared_ptr<void>> AssetDatabase::LoadAssetByGuid(const Engine::GUID guid)
+	Expected<AssetRecord> AssetDatabase::LoadAssetByGuid(const Engine::GUID guid)
 	{
 		return _impl->LoadAsset(guid);
 	}
@@ -112,7 +114,7 @@ namespace Engine
 		return _impl->RegisterAssetCreator(extension, creatorFn);
 	}
 
-	Expected<std::shared_ptr<void>> AssetDatabase::LoadAssetByPath(const std::filesystem::path& path)
+	Expected<AssetRecord> AssetDatabase::LoadAssetByPath(const std::filesystem::path& path)
 	{
 		return _impl->DoLoadAssetFromPath(path.string());
 	}
@@ -789,7 +791,7 @@ namespace Engine
 			return Engine::Unexpected({ Engine::ErrorType::File, "No path found for the given asset GUID." });
 		}
 		const auto loadedAssetIt = _loadedAssetsByGUID.find(guid);
-		if (loadedAssetIt == _loadedAssetsByGUID.end() || loadedAssetIt->second.expired())
+		if (loadedAssetIt == _loadedAssetsByGUID.end() || loadedAssetIt->second.assetPtr.expired())
 		{
 			return Engine::Unexpected({ Engine::ErrorType::File, "No loaded asset found for the given asset GUID." });
 		}
@@ -800,17 +802,21 @@ namespace Engine
 			return Engine::Unexpected({ Engine::ErrorType::Undefined, "No saver function registered for this file extension." });
 		}
 		const auto& saverFn = saverIt->second;
-		return saverFn(pathIt->second, loadedAssetIt->second.lock());
+		return saverFn(pathIt->second, loadedAssetIt->second.assetPtr.lock());
 	}
 
-	Engine::Expected<std::shared_ptr<void>> AssetDatabase_Impl::LoadAsset(const Engine::GUID guid)
+	Engine::Expected<AssetRecord> AssetDatabase_Impl::LoadAsset(const Engine::GUID guid)
 	{
 		// If the asset is already loaded, jolly good, let's return it.
 		const auto loadedAssetIt = _loadedAssetsByGUID.find(guid);
 
-		if (loadedAssetIt != _loadedAssetsByGUID.end() && !loadedAssetIt->second.expired())
+		if (loadedAssetIt != _loadedAssetsByGUID.end() && !loadedAssetIt->second.assetPtr.expired())
 		{
-			return loadedAssetIt->second.lock();
+			return AssetRecord
+			{
+				loadedAssetIt->second.assetPtr.lock(),
+				loadedAssetIt->second.assetState.lock()
+			};
 		}
 
 		// Otherwise, let's find the path for the asset
@@ -821,18 +827,11 @@ namespace Engine
 		}
 
 		// ...and load it from there.
-		auto loadedAssetPtr = DoLoadAssetFromPath(pathIt->second);
-		if (!loadedAssetPtr.has_value())
-		{
-			return loadedAssetPtr;
-		}
-
-		_loadedAssetsByGUID.insert_or_assign(guid, loadedAssetPtr.value());
-		return loadedAssetPtr;
+		return DoLoadAssetFromPath(pathIt->second);
 	}
 
 	// TODO maybe better to use an fs::path& instead of a string view
-	Engine::Expected<std::shared_ptr<void>> AssetDatabase_Impl::LoadAsset(const std::string_view path)
+	Engine::Expected<AssetRecord> AssetDatabase_Impl::LoadAsset(const std::string_view path)
 	{
 		// Find associated GUID
 		const auto loadedGuid = guidsByPath.find(std::string(path));
@@ -847,22 +846,20 @@ namespace Engine
 
 		// Find already-loaded asset by guid, if present
 		auto loadedAssetIt = _loadedAssetsByGUID.find(guid);
-		if (loadedAssetIt != _loadedAssetsByGUID.end() && !loadedAssetIt->second.expired())
+		if (loadedAssetIt != _loadedAssetsByGUID.end() && !loadedAssetIt->second.assetPtr.expired())
 		{
-			return loadedAssetIt->second.lock();
+			return AssetRecord
+			{
+				loadedAssetIt->second.assetPtr.lock(),
+				loadedAssetIt->second.assetState.lock()
+			};
 		}
 
 		// If not present, load it from disk...
-		auto loadedAssetPtr = DoLoadAssetFromPath(path);
-		if (!loadedAssetPtr.has_value())
-		{
-			return loadedAssetPtr;
-		}
-
-		return loadedAssetPtr;
+		return DoLoadAssetFromPath(path);
 	}
 
-	Engine::Expected<std::shared_ptr<void>> AssetDatabase_Impl::DoLoadAssetFromPath(const std::string_view path)
+	Engine::Expected<AssetRecord> AssetDatabase_Impl::DoLoadAssetFromPath(const std::string_view path)
 	{
 		const auto extension = std::filesystem::path(path).extension().string();
 		const auto loaderIt = _loaderFunctionsByExtension.find(extension);
@@ -875,7 +872,7 @@ namespace Engine
 		const auto& loaderFn = loaderIt->second;
 		const std::shared_ptr<void> loadedAssetPtr = loaderFn(path);
 		if (!loadedAssetPtr)
-		{
+		{	
 			return Engine::Unexpected({ Engine::ErrorType::Undefined, "Failed to load asset." });
 		}
 
@@ -886,22 +883,32 @@ namespace Engine
 		}
 
 		const Engine::GUID guid = guidIt->second;
-		_loadedAssetsByGUID.insert_or_assign(guid, loadedAssetPtr);
 
-		return loadedAssetPtr;
+		WeakAssetRecord record
+		{
+			loadedAssetPtr,
+			std::make_shared<AssetState>(AssetLoadingState::Loaded)
+		};
+
+		_loadedAssetsByGUID.insert_or_assign(guid, record);
+
+		return AssetRecord{
+			loadedAssetPtr,
+			record.assetState.lock()
+		};
 	}
 
 	bool AssetDatabase_Impl::IsAssetLoaded(const Engine::GUID guid) const
 	{
 		const auto loadedAssetIt = _loadedAssetsByGUID.find(guid);
-		return loadedAssetIt != _loadedAssetsByGUID.end() && !loadedAssetIt->second.expired();
+		return loadedAssetIt != _loadedAssetsByGUID.end() && !loadedAssetIt->second.assetPtr.expired();
 	}
 
 	bool AssetDatabase_Impl::ReleaseAsset(const Engine::GUID guid)
 	{
 		const auto loadedAssetIt = _loadedAssetsByGUID.find(guid);
 
-		if (loadedAssetIt != _loadedAssetsByGUID.end() && loadedAssetIt->second.expired())
+		if (loadedAssetIt != _loadedAssetsByGUID.end() && loadedAssetIt->second.assetPtr.expired())
 		{
 			_loadedAssetsByGUID.erase(loadedAssetIt);
 			return true;
