@@ -58,24 +58,23 @@ namespace Engine
 	};
 
 	export template<typename T>
-	class AssetRef : public IAssetRef
+		class AssetRef : public IAssetRef
 	{
 	public:
 		AssetRef(GUID guid) : _guid(guid)
 		{}
 
-		AssetRef(GUID guid, std::shared_ptr<T> ptr, std::shared_ptr<AssetState> state) : 
+		AssetRef(GUID guid, std::shared_ptr<T> ptr, std::shared_ptr<AssetState> state) :
 			_guid(guid), _ptr(ptr), _state{ state }
-		{}
+		{
+			std::lock_guard<std::mutex> lock(state->mutex);
+			_lastSeenRevision = state->latestRevision;
+		}
 
 		AssetRef() = default;
 
-		AssetRef(const AssetRef& other):
-			_guid(other._guid),
-			_ptr(other._ptr),
-			_state(other._state)
-		{
-		}
+		AssetRef(const AssetRef& other) = default;
+		AssetRef& operator=(const AssetRef& other) noexcept = default;
 
 		AssetRef& operator=(std::shared_ptr<T> ptr) noexcept
 		{
@@ -86,17 +85,18 @@ namespace Engine
 		virtual GUID Guid() const override;
 		T* Ptr();
 
-		void Assign(std::shared_ptr<T> ptr) noexcept 
-		{ 
+		void Assign(std::shared_ptr<T> ptr) noexcept
+		{
 			_state.reset();
+			_lastSeenRevision = -1;
 
-			if (!ptr) 
-			{ 
+			if (!ptr)
+			{
 				_ptr.reset();
 			}
-			else 
-			{ 
-				_ptr = ptr; 
+			else
+			{
+				_ptr = ptr;
 			}
 		}
 
@@ -105,10 +105,22 @@ namespace Engine
 			return _ptr != nullptr;
 		}
 
+		bool IsStale() const
+		{
+			if (_state == nullptr)
+			{
+				return false;
+			}
+		
+			std::lock_guard<std::mutex> lock(_state->mutex);
+			return _state->latestRevision != _lastSeenRevision;
+		}
+
 	private:
 		GUID _guid;
-		std::shared_ptr<T> _ptr { nullptr };
+		std::shared_ptr<T> _ptr{ nullptr };
 		std::shared_ptr<AssetState> _state{ nullptr };
+		int _lastSeenRevision{ -1 };
 	};
 
 	template <typename T>

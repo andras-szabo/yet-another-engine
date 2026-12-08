@@ -29,10 +29,10 @@ namespace Engine
 		AssetDatabase_Impl()
 		{
 			for (const auto& [extension, type] : {
-					std::make_pair(std::string {".scene"}, Engine::AssetType::Scene),		// TODO
-					std::make_pair(std::string {".fbx"}, Engine::AssetType::StaticMesh),	// TODO
-					std::make_pair(std::string {".png"}, Engine::AssetType::Texture),
-					std::make_pair(std::string {".jpg"}, Engine::AssetType::Texture),
+					std::make_pair(std::string{ ".scene" }, Engine::AssetType::Scene),		// TODO
+					std::make_pair(std::string{ ".fbx" }, Engine::AssetType::StaticMesh),	// TODO
+					std::make_pair(std::string{ ".png" }, Engine::AssetType::Texture),
+					std::make_pair(std::string{ ".jpg" }, Engine::AssetType::Texture),
 					// TODO
 				})
 			{
@@ -63,7 +63,6 @@ namespace Engine
 		Engine::Expected<AssetRecord> DoLoadAssetFromPath(const std::string_view path);
 
 	private:
-		//std::unordered_map<Engine::GUID, std::weak_ptr<void>> _loadedAssetsByGUID;
 		std::unordered_map<Engine::GUID, WeakAssetRecord> _loadedAssetsByGUID;
 
 		std::unordered_map<std::string, AssetLoaderFn> _loaderFunctionsByExtension;
@@ -84,6 +83,18 @@ namespace Engine
 	bool AssetDatabase::ReleaseAsset(const Engine::GUID guid)
 	{
 		return _impl->ReleaseAsset(guid);
+	}
+
+	Engine::Expected<std::filesystem::path> AssetDatabase::GetAssetPath(const Engine::GUID guid) const
+	{
+		const auto pathByGuid = _impl->pathsByGuid.find(guid);
+
+		if (pathByGuid != _impl->pathsByGuid.end())
+		{
+			return pathByGuid->second;
+		}
+
+		return Engine::Unexpected({ Engine::ErrorType::NotFound, "Asset not found." });
 	}
 
 	Engine::Expected<Engine::GUID> AssetDatabase::GetGuidByPath(std::string_view path) const
@@ -194,59 +205,25 @@ namespace Engine
 			}
 
 			case Engine::FileChangeType::Modified:
+			{
 				LOG_INFO("File modified: {}", pathAsString);
 
-				// OK, so what should we do here?
-				// Use cases.
-				// 1.) An asset is not loaded -> we don't need to care; when it's loaded, it will be loaded
-				// from disk, so that will be the latest version, jolly good.
-				//
-				// 2.) An asset is loaded. This means that there are shared_ptrs pointing to its loaded form.
-				// If we reload it, those shared_ptrs will still point to the old version, which is not necessarily
-				// a bad thing, but probably also not what we want. So we should probably notify all those holding
-				// a shared_ptr to the asset that they should reload it. But at the moment, we don't have a reference
-				// to all the AssetRefs that are pointing to the asset; and there can also be shared_ptrs created
-				// independent of the AssetRef. So, what should we do?
-				//
-				//		We could keep track of all the AssetRefs that we create; and whenever they get copied,
-				//		their copy ctor could make sure that they will also be tracked. How exactly?
-				//		
-				//		It's a bit tricky, because I want AssetRefs to be freely copyable, a cheap wrapper around
-				//		a shared_ptr. One thing we could do is to have a static map of all AssetRefs; but that feels
-				//		heavy and not very good, and static which is always, yuck. What would be better is something
-				// 		like: when AssetDB creates an AssetRef, it gives it a pointer to the AssetDb. In the editor,
-				//		the AssetRef registers with the assetDB a callback that points to _it_, so that when the
-				//		asset is modified, the assetDB can call the callback, which should notify the assetRef to
-				//		reload. Maybe needs more thinking.
-				//
-				//		Hang on. So, the AssetRef is basically a wrapper around a shared_ptr. What if reloading the
-				//		asset were to overwrite the data the shared_ptr is pointing to? ... thinking. That could
-				//		invalidate anyone that's pointing to the asset in a non-owning way, though.
-				//
-				//		So something like:
-				//		- AssetRef ctor takes AssetDatabase&
-				//		- AssetRef registers with AssetDatabase that it is interested in asset X:
-				//				assetDb.RegisterAssetRefForAsset(guid, this);
-				//		- AssetDatabase keeps a map of guid -> list of AssetRefs that are interested in this asset
-				//		- AssetDatabase::Update() checks if the asset is loaded, and if so, calls a method on all the
-				//		  AssetRefs that are registered for this asset, telling them to reload the asset....?
-				//		- AssetRef reloads the asset, and updates its shared_ptr to point to the new asset data.
-				//			(first, assetRef can notify anyone interested in _it_, that it is about to reload, so they can
-				//			prepare for that, and then after reloading, notify them again that it has reloaded)
-				//		- AssetRef unregisters itself from the AssetDatabase when it is destroyed.
-				//		- AssetDatabase unregisters the AssetRef when it is destroyed, or when the asset is removed from the database.
-				//		- When an AssetRef is copied, the copy also registers with the AssetDB
-				//		- When an AssetRef is moved, the moved-from AssetRef unregisters from the AssetDB, and the moved-to AssetRef registers with the AssetDB.
-				//		- When an AssetRef is assigned to, the old AssetRef unregisters from the AssetDB, and the new AssetRef registers with the AssetDB.
-				//		- OK, let's do this, and test by modifying a scene file while the editor is running. Expected workflow:
-				//			- Open scene in editor
-				//			- Modify scene file in external editor
-				//			- Editor detects file change, and asks if it should reload the scene
-				//				- In order for this to happen, the new version of the asset must be loadable. So if the asset is broken
-				//				  and cannot be loaded, the editor should not ask to reload it, but instead show an error message, and
-				//				  existing assetRefs should still point to the old version of the asset.
-				//			- If yes, the scene is reloaded, and the editor updates its view of the scene.
+				// If the file belongs to a loaded asset, then:
+				// 1.) Check editor settings to see if we should auto-reload modified assets; for now, let's just assume: yes.
+				// 2.) If so: reload the asset from disk, and if successful, update the asset in the database.
+				//		3.) This should lead to a new AssetState, which observers can react to.
+				const auto guid = GetGuidByPath(pathAsString);
+				if (guid.has_value() && IsAssetLoaded(guid.value()))
+				{
+					LOG_INFO("Asset modified on disk: {} (GUID: {}), reloading ...", pathAsString, guid.value());
+					LoadAssetByPath(pathAsString);
+
+					bool isLoaded = IsAssetLoaded(guid.value());
+					LOG_INFO("Asset reload complete: {} (GUID: {}), isLoaded: {}", pathAsString, guid.value(), isLoaded);
+				}
+
 				break;
+			}
 
 			case Engine::FileChangeType::Removed:
 			{
@@ -267,7 +244,7 @@ namespace Engine
 			{
 				const auto oldEntryString = Engine::WideToUtf8(event.oldPath);
 				LOG_INFO("File renamed: from {} to {}", oldEntryString, pathAsString);
-				const fs::directory_entry oldEntry { event.oldPath };
+				const fs::directory_entry oldEntry{ event.oldPath };
 				const auto assetRename = TryRenameAsset(entry, oldEntry, assetType);
 				if (assetRename.has_value())
 				{
@@ -303,8 +280,8 @@ namespace Engine
 		assert(assetType != AssetType::Undefined && "Invalid asset type.");
 
 		const auto oldGuidByPath = _impl->guidsByPath.find(oldEntry.path().string());
-		const auto oldGuid = (oldGuidByPath != _impl->guidsByPath.end()) 
-			? oldGuidByPath->second 
+		const auto oldGuid = (oldGuidByPath != _impl->guidsByPath.end())
+			? oldGuidByPath->second
 			: Engine::GUID::Invalid();
 
 		const auto newGuidByPath = _impl->guidsByPath.find(entry.path().string());
@@ -416,7 +393,7 @@ namespace Engine
 
 		// If the guid is provided, let's create one; and make sure that the DB already associates
 		// the new asset with the guid.
-		
+
 		Engine::GUID newGuid = guid.value_or(Engine::GUID{});
 
 		_impl->pathsByGuid.emplace(newGuid, assetPath);
@@ -568,7 +545,7 @@ namespace Engine
 
 		if (!fs::exists(path))
 		{
-			return Engine::Unexpected{ Engine::Error { Engine::ErrorType::File, "Path not found." } };
+			return Engine::Unexpected{ Engine::Error{ Engine::ErrorType::File, "Path not found." } };
 		}
 
 		std::unordered_map<GUID, std::string> pathsByGuid;
@@ -580,7 +557,7 @@ namespace Engine
 		// errors while iterating the directory, hence the manual for, and it.increment(errorCode),
 		// instead of ++it.
 
-		for (auto it = fs::recursive_directory_iterator(path, errorCode); 
+		for (auto it = fs::recursive_directory_iterator(path, errorCode);
 			it != fs::recursive_directory_iterator();
 			it.increment(errorCode))
 		{
@@ -872,7 +849,7 @@ namespace Engine
 		const auto& loaderFn = loaderIt->second;
 		const std::shared_ptr<void> loadedAssetPtr = loaderFn(path);
 		if (!loadedAssetPtr)
-		{	
+		{
 			return Engine::Unexpected({ Engine::ErrorType::Undefined, "Failed to load asset." });
 		}
 
@@ -884,17 +861,45 @@ namespace Engine
 
 		const Engine::GUID guid = guidIt->second;
 
+		// Check if this was a reload:
+		const auto existingRecord = _loadedAssetsByGUID.find(guid);
+		if (existingRecord != _loadedAssetsByGUID.end())
+		{
+			LOG_INFO("Asset reloaded: {} (GUID: {})", path, guid);
+			auto& record = existingRecord->second;
+
+			if (record.assetPtr.expired())
+			{
+				record.assetPtr = std::make_shared<AssetState>(AssetLoadingState::Loaded);
+			}
+			
+			auto assetStatePtr = record.assetState.lock();
+			{
+				std::lock_guard<std::mutex> lock(assetStatePtr->mutex);
+				assetStatePtr->latestRevision++;
+				assetStatePtr->state = AssetLoadingState::Loaded;
+				record.assetPtr = loadedAssetPtr;
+			}
+
+			return AssetRecord{
+				loadedAssetPtr,
+				assetStatePtr
+			};
+		}
+
+		auto sharedState = std::make_shared<AssetState>(AssetLoadingState::Loaded);
+
 		WeakAssetRecord record
 		{
 			loadedAssetPtr,
-			std::make_shared<AssetState>(AssetLoadingState::Loaded)
+			sharedState,
 		};
 
 		_loadedAssetsByGUID.insert_or_assign(guid, record);
 
 		return AssetRecord{
 			loadedAssetPtr,
-			record.assetState.lock()
+			sharedState
 		};
 	}
 

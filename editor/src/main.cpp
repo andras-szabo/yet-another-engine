@@ -1402,6 +1402,30 @@ Editor::CommandReturnType SetDefaultActiveScene(const std::vector<std::string>& 
 	return {};
 }
 
+Editor::CommandReturnType DoLoadScene(const std::filesystem::path& scenePath)
+{
+	auto sceneRef = Engine::EngineInstance::GetAssetDatabase()
+		.LoadAssetRefByPath<Engine::Scene::Scene>(scenePath);
+
+	if (!sceneRef.has_value())
+	{
+		return std::unexpected{ std::format("Failed to load scene: {}", sceneRef.error().message) };
+	}
+
+	LOG_INFO("Waiting for scene to load ... {}", scenePath.string());
+
+	while (!sceneRef.value().IsLoaded())
+	{
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+
+	LOG_INFO("Scene loaded successfully: {}", scenePath.string());
+
+	Engine::EngineInstance::SetActiveScene(sceneRef.value());
+
+	return {};
+}
+
 Editor::CommandReturnType TryLoadScene(const std::vector<std::string>& commandAndArguments,
 	Editor::Context& context,
 	Editor::IEditorTask& task)
@@ -1427,36 +1451,28 @@ Editor::CommandReturnType TryLoadScene(const std::vector<std::string>& commandAn
 	scenePath /= std::format("{}.scene", commandAndArguments[1]);
 
 	LOG_INFO("Loading scene from path: {}", scenePath.string());
+	return DoLoadScene(scenePath);
 
-	auto sceneRef = Engine::EngineInstance::GetAssetDatabase()
-		.LoadAssetRefByPath<Engine::Scene::Scene>(scenePath);
-		//.LoadAssetRefByPathAsync<Engine::Scene::Scene>(scenePath);
+	//auto sceneRef = Engine::EngineInstance::GetAssetDatabase()
+	//	.LoadAssetRefByPath<Engine::Scene::Scene>(scenePath);
 
-	if (!sceneRef.has_value())
-	{
-		return std::unexpected{ std::format("Failed to load scene: {}", sceneRef.error().message) };
-	}
+	//if (!sceneRef.has_value())
+	//{
+	//	return std::unexpected{ std::format("Failed to load scene: {}", sceneRef.error().message) };
+	//}
 
-	LOG_INFO("Waiting for scene to load ... {}", scenePath.string());
+	//LOG_INFO("Waiting for scene to load ... {}", scenePath.string());
 
-	while (!sceneRef.value().IsLoaded())
-	{
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
-	}
+	//while (!sceneRef.value().IsLoaded())
+	//{
+	//	std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	//}
 
-	LOG_INFO("Scene loaded successfully: {}", scenePath.string());
+	//LOG_INFO("Scene loaded successfully: {}", scenePath.string());
 
-	// Technically, a future can still throw on get
-	try
-	{
-		Engine::EngineInstance::SetActiveScene(sceneRef.value());
-	}
-	catch (const std::exception& e)
-	{
-		return std::unexpected{ std::format("Exception while loading scene: {}", e.what()) };
-	}
+	//Engine::EngineInstance::SetActiveScene(sceneRef.value());
 
-	return {};
+	//return {};
 }
 
 Editor::CommandReturnType TrySaveActiveScene([[maybe_unused]] const std::vector<std::string>& commandAndArguments,
@@ -2028,7 +2044,7 @@ int main()
 	// TODO: Read this from an editor settings file; and make it part of an editorInstance
 	Editor::Context context;
 
-	Editor::ContextState contextState;
+	class Editor::ContextState contextState;
 	contextState.gameTemplatePath = "C:\\Users\\andra\\source\\repos\\Engine\\game-template";
 	contextState.sdkPath = "C:\\Dev\\EngineSdk\\sdk";
 	contextState.projectPath = "";
@@ -2076,6 +2092,8 @@ int main()
 
 	Engine::DataFile _sceneStateWhenEnteringPlayMode;
 
+	int lastLoadedSceneRevision = -1;
+
 	while (!context.IsQuitRequested())
 	{
 		if (!context.HasProjectOpen())
@@ -2085,7 +2103,7 @@ int main()
 			continue;
 		}
 
-		Editor::EditorState editorState = context.GetEditorState();
+		class Editor::EditorState editorState = context.GetEditorState();
 
 		// TODO export into its own method
 		bool triedHotReload = false;
@@ -2118,6 +2136,25 @@ int main()
 			}
 
 			triedHotReload = true;
+		}
+
+		// TODO move this somewhere where it makes sense; for now:
+		if (Engine::EngineInstance::HasActiveScene())
+		{
+			const auto& scene = Engine::EngineInstance::GetActiveSceneRef();
+			if (scene.IsStale())
+			{
+				LOG_INFO("Active scene is stale; reloading from disk...");
+				auto path = Engine::EngineInstance::GetAssetDatabase().GetAssetPath(scene.Guid());
+				if (path.has_value())
+				{
+					DoLoadScene(path.value());
+				}
+				else
+				{
+					LOG_ERROR("Whoops! {}", path.error().message);
+				}
+			}
 		}
 
 		if (!triedHotReload)
