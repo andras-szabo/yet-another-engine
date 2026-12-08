@@ -50,8 +50,8 @@ namespace Engine
 		Engine::Expected<void> RegisterAssetSaver(const std::string& extension, AssetSaverFn saverFn);
 		Engine::Expected<void> RegisterAssetCreator(const std::string& extension, AssetCreatorFn creatorFn);
 
-		Engine::Expected<AssetRecord> LoadAsset(const Engine::GUID guid);
-		Engine::Expected<AssetRecord> LoadAsset(const std::string_view path);
+		Engine::Expected<AssetRecord> LoadAsset(const Engine::GUID guid, bool forceReload = false);
+		Engine::Expected<AssetRecord> LoadAsset(const std::string_view path, bool forceReload = false);
 
 		Engine::Expected<void> SaveAsset(const Engine::GUID guid);
 
@@ -59,6 +59,7 @@ namespace Engine
 
 		bool IsAssetLoaded(const Engine::GUID guid) const;
 		bool ReleaseAsset(const Engine::GUID guid);
+		void BumpAssetRevision(const Engine::GUID guid);
 
 		Engine::Expected<AssetRecord> DoLoadAssetFromPath(const std::string_view path);
 
@@ -125,9 +126,9 @@ namespace Engine
 		return _impl->RegisterAssetCreator(extension, creatorFn);
 	}
 
-	Expected<AssetRecord> AssetDatabase::LoadAssetByPath(const std::filesystem::path& path)
+	Expected<AssetRecord> AssetDatabase::LoadAssetByPath(const std::filesystem::path& path, bool forceReload)
 	{
-		return _impl->DoLoadAssetFromPath(path.string());
+		return _impl->LoadAsset(path.string(), forceReload);
 	}
 
 	AssetDatabase::AssetDatabase()
@@ -208,18 +209,13 @@ namespace Engine
 			{
 				LOG_INFO("File modified: {}", pathAsString);
 
-				// If the file belongs to a loaded asset, then:
-				// 1.) Check editor settings to see if we should auto-reload modified assets; for now, let's just assume: yes.
-				// 2.) If so: reload the asset from disk, and if successful, update the asset in the database.
-				//		3.) This should lead to a new AssetState, which observers can react to.
+				// If the file belongs to a loaded asset, then bump the asset state revision.
+				// If anyone is interested in reloading this asset, they can do it.
 				const auto guid = GetGuidByPath(pathAsString);
 				if (guid.has_value() && IsAssetLoaded(guid.value()))
 				{
-					LOG_INFO("Asset modified on disk: {} (GUID: {}), reloading ...", pathAsString, guid.value());
-					LoadAssetByPath(pathAsString);
-
-					bool isLoaded = IsAssetLoaded(guid.value());
-					LOG_INFO("Asset reload complete: {} (GUID: {}), isLoaded: {}", pathAsString, guid.value(), isLoaded);
+					LOG_INFO("Asset modified on disk: {} (GUID: {}), marking it stale...", pathAsString, guid.value());
+					_impl->BumpAssetRevision(guid.value());
 				}
 
 				break;
@@ -782,18 +778,21 @@ namespace Engine
 		return saverFn(pathIt->second, loadedAssetIt->second.assetPtr.lock());
 	}
 
-	Engine::Expected<AssetRecord> AssetDatabase_Impl::LoadAsset(const Engine::GUID guid)
+	Engine::Expected<AssetRecord> AssetDatabase_Impl::LoadAsset(const Engine::GUID guid, bool forceReload)
 	{
-		// If the asset is already loaded, jolly good, let's return it.
-		const auto loadedAssetIt = _loadedAssetsByGUID.find(guid);
-
-		if (loadedAssetIt != _loadedAssetsByGUID.end() && !loadedAssetIt->second.assetPtr.expired())
+		if (!forceReload)
 		{
-			return AssetRecord
+			// If the asset is already loaded, jolly good, let's return it.
+			const auto loadedAssetIt = _loadedAssetsByGUID.find(guid);
+
+			if (loadedAssetIt != _loadedAssetsByGUID.end() && !loadedAssetIt->second.assetPtr.expired())
 			{
-				loadedAssetIt->second.assetPtr.lock(),
-				loadedAssetIt->second.assetState.lock()
-			};
+				return AssetRecord
+				{
+					loadedAssetIt->second.assetPtr.lock(),
+					loadedAssetIt->second.assetState.lock()
+				};
+			}
 		}
 
 		// Otherwise, let's find the path for the asset
@@ -808,31 +807,34 @@ namespace Engine
 	}
 
 	// TODO maybe better to use an fs::path& instead of a string view
-	Engine::Expected<AssetRecord> AssetDatabase_Impl::LoadAsset(const std::string_view path)
+	Engine::Expected<AssetRecord> AssetDatabase_Impl::LoadAsset(const std::string_view path, bool forceReload)
 	{
 		// Find associated GUID
-		const auto loadedGuid = guidsByPath.find(std::string(path));
-		Engine::GUID guid{};
-
-		if (loadedGuid == guidsByPath.end())
+		if (!forceReload)
 		{
-			return Engine::Unexpected({ Engine::ErrorType::File, "No GUID found for the given asset path." });
-		}
+			const auto loadedGuid = guidsByPath.find(std::string(path));
+			Engine::GUID guid{};
 
-		guid = loadedGuid->second;
-
-		// Find already-loaded asset by guid, if present
-		auto loadedAssetIt = _loadedAssetsByGUID.find(guid);
-		if (loadedAssetIt != _loadedAssetsByGUID.end() && !loadedAssetIt->second.assetPtr.expired())
-		{
-			return AssetRecord
+			if (loadedGuid == guidsByPath.end())
 			{
-				loadedAssetIt->second.assetPtr.lock(),
-				loadedAssetIt->second.assetState.lock()
-			};
+				return Engine::Unexpected({ Engine::ErrorType::File, "No GUID found for the given asset path." });
+			}
+
+			guid = loadedGuid->second;
+
+			// Find already-loaded asset by guid, if present
+			auto loadedAssetIt = _loadedAssetsByGUID.find(guid);
+			if (loadedAssetIt != _loadedAssetsByGUID.end() && !loadedAssetIt->second.assetPtr.expired())
+			{
+				return AssetRecord
+				{
+					loadedAssetIt->second.assetPtr.lock(),
+					loadedAssetIt->second.assetState.lock()
+				};
+			}
 		}
 
-		// If not present, load it from disk...
+		// If not present, or forcing reload, load it from disk...
 		return DoLoadAssetFromPath(path);
 	}
 
@@ -868,9 +870,9 @@ namespace Engine
 			LOG_INFO("Asset reloaded: {} (GUID: {})", path, guid);
 			auto& record = existingRecord->second;
 
-			if (record.assetPtr.expired())
+			if (record.assetState.expired())
 			{
-				record.assetPtr = std::make_shared<AssetState>(AssetLoadingState::Loaded);
+				record.assetState = std::make_shared<AssetState>(AssetLoadingState::Loaded);
 			}
 			
 			auto assetStatePtr = record.assetState.lock();
@@ -901,6 +903,20 @@ namespace Engine
 			loadedAssetPtr,
 			sharedState
 		};
+	}
+
+	void AssetDatabase_Impl::BumpAssetRevision(const Engine::GUID guid)
+	{
+		const auto loadedAssetIt = _loadedAssetsByGUID.find(guid);
+		if (loadedAssetIt != _loadedAssetsByGUID.end() && !loadedAssetIt->second.assetPtr.expired())
+		{
+			auto assetStatePtr = loadedAssetIt->second.assetState.lock();
+			if (assetStatePtr)
+			{
+				std::lock_guard<std::mutex> lock(assetStatePtr->mutex);
+				assetStatePtr->latestRevision++;
+			}
+		}
 	}
 
 	bool AssetDatabase_Impl::IsAssetLoaded(const Engine::GUID guid) const

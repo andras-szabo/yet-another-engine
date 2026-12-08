@@ -88,7 +88,7 @@ namespace Engine
 		bool IsAssetLoaded(const Engine::GUID guid) const;
 
 		template <typename T>
-		Engine::Expected<AssetRef<T>> LoadAssetRefByPath(const std::filesystem::path& path);
+		Engine::Expected<AssetRef<T>> LoadAssetRefByPath(const std::filesystem::path& path, bool forceReload = false);
 
 		Engine::Expected<void> SaveAsset(const Engine::GUID guid);
 
@@ -115,7 +115,7 @@ namespace Engine
 			Engine::AssetType& type) const;
 
 		Expected<AssetRecord> LoadAssetByGuid(const Engine::GUID guid);
-		Expected<AssetRecord> LoadAssetByPath(const std::filesystem::path& path);
+		Expected<AssetRecord> LoadAssetByPath(const std::filesystem::path& path, bool forceReload = false);
 
 		std::string AssetTypeToString(Engine::AssetType assetType) const;
 	};
@@ -127,17 +127,10 @@ namespace Engine
 	}
 
 	template <typename T>
-	Expected<AssetRef<T>> AssetDatabase::LoadAssetRefByPath(const std::filesystem::path& path)
+	Expected<AssetRef<T>> AssetDatabase::LoadAssetRefByPath(const std::filesystem::path& path,
+		bool forceReload)
 	{
-		// 1.) Check if we have a guid for this path. If not, return unexpected error.
-		// 2.) Check if we have the asset loaded. If so, return an AssetRef<T> with the guid and the
-		//	   loaded asset. The AssetRef<T> should be registered, in case the asset is modified on
-		//	   disk, so that the AssetRef<T> can be notified and updated.
-		// 3.) If the asset is not loaded, load the asset - for now, do it synchronously, but
-		//	   later we should do it asynchronously, and return an AssetRef<T> that is in the
-		//	   appropriate loading state, and call back to it when it's done loading or failed or whatever.
-
-		Expected<AssetRecord> assetRecord = LoadAssetByPath(path);
+		Expected<AssetRecord> assetRecord = LoadAssetByPath(path, forceReload);
 
 		if (assetRecord.has_value())
 		{

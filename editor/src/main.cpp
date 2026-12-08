@@ -1402,10 +1402,10 @@ Editor::CommandReturnType SetDefaultActiveScene(const std::vector<std::string>& 
 	return {};
 }
 
-Editor::CommandReturnType DoLoadScene(const std::filesystem::path& scenePath)
+Editor::CommandReturnType DoLoadScene(const std::filesystem::path& scenePath, bool forceReload)
 {
 	auto sceneRef = Engine::EngineInstance::GetAssetDatabase()
-		.LoadAssetRefByPath<Engine::Scene::Scene>(scenePath);
+		.LoadAssetRefByPath<Engine::Scene::Scene>(scenePath, forceReload);
 
 	if (!sceneRef.has_value())
 	{
@@ -1451,28 +1451,7 @@ Editor::CommandReturnType TryLoadScene(const std::vector<std::string>& commandAn
 	scenePath /= std::format("{}.scene", commandAndArguments[1]);
 
 	LOG_INFO("Loading scene from path: {}", scenePath.string());
-	return DoLoadScene(scenePath);
-
-	//auto sceneRef = Engine::EngineInstance::GetAssetDatabase()
-	//	.LoadAssetRefByPath<Engine::Scene::Scene>(scenePath);
-
-	//if (!sceneRef.has_value())
-	//{
-	//	return std::unexpected{ std::format("Failed to load scene: {}", sceneRef.error().message) };
-	//}
-
-	//LOG_INFO("Waiting for scene to load ... {}", scenePath.string());
-
-	//while (!sceneRef.value().IsLoaded())
-	//{
-	//	std::this_thread::sleep_for(std::chrono::milliseconds(10));
-	//}
-
-	//LOG_INFO("Scene loaded successfully: {}", scenePath.string());
-
-	//Engine::EngineInstance::SetActiveScene(sceneRef.value());
-
-	//return {};
+	return DoLoadScene(scenePath, false);
 }
 
 Editor::CommandReturnType TrySaveActiveScene([[maybe_unused]] const std::vector<std::string>& commandAndArguments,
@@ -2154,7 +2133,17 @@ int main()
 				auto path = Engine::EngineInstance::GetAssetDatabase().GetAssetPath(scene.Guid());
 				if (path.has_value())
 				{
-					DoLoadScene(path.value());
+					constexpr bool forceReload{ true };
+					const auto reloadResult = DoLoadScene(path.value(), forceReload);
+					if (!reloadResult.has_value())
+					{
+						LOG_ERROR("Failed to reload active scene from disk: {}", reloadResult.error());
+
+						// TODO - deal with this so as to stop retrying every update;
+						//		  maybe set a flag in the editor context to prevent reloads.
+						//		  (We'd need that anyway, in case there's an editor setting that
+						//		  says, "Don't reload scenes automatically when they change on disk.")
+					}
 				}
 				else
 				{
