@@ -2044,7 +2044,10 @@ int main()
 	// TODO: Read this from an editor settings file; and make it part of an editorInstance
 	Editor::Context context;
 
-	class Editor::ContextState contextState;
+#if defined(__INTELLISENSE__)
+	class 
+#endif
+	Editor::ContextState contextState;
 	contextState.gameTemplatePath = "C:\\Users\\andra\\source\\repos\\Engine\\game-template";
 	contextState.sdkPath = "C:\\Dev\\EngineSdk\\sdk";
 	contextState.projectPath = "";
@@ -2103,7 +2106,10 @@ int main()
 			continue;
 		}
 
-		class Editor::EditorState editorState = context.GetEditorState();
+#if defined(__INTELLISENSE__)
+		class
+#endif
+		Editor::EditorState editorState = context.GetEditorState();
 
 		// TODO export into its own method
 		bool triedHotReload = false;
