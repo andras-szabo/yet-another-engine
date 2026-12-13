@@ -176,6 +176,7 @@ namespace Engine
 		double _elapsedSecondsInPlayMode{ 0.0 };
 		double _elapsedSinceLastFixedUpdate{ 0.0 };
 		double _fixedUpdateStep{ 1.0 / 60.0 };
+		int _maximumFixedUpdateSteps { 8 };
 
 		std::chrono::high_resolution_clock::time_point _applicationStartTime;
 	};
@@ -402,7 +403,9 @@ namespace Engine
 		
 		// Fixed update steps
 		_elapsedSinceLastFixedUpdate += dt;
-		while (_elapsedSinceLastFixedUpdate >= _fixedUpdateStep)
+		int fixedUpdateStepsThisFrame = 0;
+		while (_elapsedSinceLastFixedUpdate >= _fixedUpdateStep && 
+			   fixedUpdateStepsThisFrame < _maximumFixedUpdateSteps)
 		{
 			_elapsedSinceLastFixedUpdate -= _fixedUpdateStep;
 			auto activeScenePtr = _activeScene.Ptr();
@@ -420,6 +423,8 @@ namespace Engine
 					}
 				}
 			}
+
+			fixedUpdateStepsThisFrame++;
 		}
 
 		// Variable rate update step
