@@ -94,22 +94,12 @@ Phase 8 (Console Editor MVP) is done. Before starting Phase 9 (rendering abstrac
 layer), clear the following leftover/cleanup items first. Grouped by source; check
 `REVIEW_TODO.txt` and `TODO_NEXT.txt` for the original, more detailed write-ups.
 
-### Build / CMake bugs
-- [x] `cmake/CompilerOptions.cmake:34` — fixed: `WIN32_LEAN_AND_MEAN;NOMINMAX` (semicolon-separated) now expands to two separate definitions. Verified via reconfigure + Debug build.
-- [x] `game-runner/CMakeLists.txt` — removed the empty `PUBLIC FILE_SET CXX_MODULES FILES` block; fixed tab/space indentation to consistent 4-space. Verified with a reconfigure + build of `game-runner`.
-
 ### Encoding / path handling
-- [x] Rename `Utility::MultiByteToWide` → `Utf8ToWide` (it hard-codes `CP_UTF8`; name currently implies ANSI). Update call sites (`DllLoader.cpp`, `main.cpp`).
 - [ ] `game-runner`'s `main(int argc, char* argv[])` receives `argv` in the ANSI code page, not UTF-8 — feeding it to a UTF-8 converter garbles non-ASCII paths. Switch to `wmain(int, wchar_t*[])` and keep paths as `std::wstring`/`std::filesystem::path` throughout.
 - [ ] Add error handling to the UTF-8/wide conversion helpers (e.g. `MB_ERR_INVALID_CHARS`) instead of silently returning an empty string on invalid input.
 
 ### Known partial/stubbed behavior (tracked as ⚠️ Partial in Progress table)
-- [x] P5-02 `AssetDatabase::PopulateFromFolder` — scan no longer leaves a partial/incomplete directory walk uncaught: switched to a manual loop with `it.increment(errorCode)` (checked every step, including construction), returning a clean `Expected` error instead of letting `fs::filesystem_error` propagate. Verified with an `engine-core` build.
 - [ ] P5-02 `AssetDatabase::DoesMatchFilter` — still a stub that always returns `true` (no partial-import filtering). Deferred: needs a proper filter-rule data structure (populated from project settings) before implementing — bigger design task, not a quick fix.
-- [x] P5-04 `DirectoryWatcher` — fixed known bug (a): `DirectoryWatcher::Poll` now takes a `bool waitForCompletion` parameter, and every call site that already woke via `WaitForMultipleObjects` passes `Poll(false)`. Known bug (b) didn't reproduce (`Context::~Context()` already closed the handle correctly) but a related ordering bug surfaced while switching `_directoryWatcherThread` to `std::jthread`: `Context::~Context()` must join that thread *before* closing `_quitRequestedEventHandle` (which the thread waits on), since a destructor's body runs before its members' implicit destruction — fixed by keeping an explicit `.join()` ahead of `CloseHandle`. Verified with an `editor`/`engine-core` build.
-- [x] P5-04 `DirectoryWatcher::Poll` — the `bool` return value currently just means "the I/O completed", not "a recognized event fired" (e.g. an unmatched `RENAMED_OLD_NAME` still returns `true` with no callback invoked); tighten this if callers start depending on the return value instead of the registered callbacks.
-- [x] P5-05 `AssetDatabase::Update` — `Modified` file events are currently a no-op (no asset reload); no pub/sub broadcast exists yet to invalidate live `AssetRef<T>` holders when their asset changes or is removed.
-- [x] P6-03 fixed-timestep accumulator — add a spiral-of-death clamp on the catch-up loop in `EngineInstance_Impl::Update` (an unusually large `dt`, e.g. after a slow hot-reload, can currently trigger an unbounded number of fixed steps in one call).
 - [ ] P7-02/03/04 `game-runner` — `EngineInstance_Impl::IsQuitting()` (`EngineInstance.cpp`) is still a stub returning `false`, so `Run()` can never exit normally; implement real quit signaling. Also implement CLI argument parsing beyond the single positional DLL path (project path, scene, window config), and explicit `Shutdown()`/scene teardown before DLL unload.
 - [ ] P3-09 scene round-trip test (`RunSceneTest`) — only asserts GameObject count/names/GUIDs; extend to assert component field *values* survive the round trip too.
 
